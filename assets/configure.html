@@ -92,12 +92,15 @@
       <h2>Install in Stremio Desktop / nuvio-rs</h2>
       <div class="url-box">
         <code id="manifestUrl">—</code>
-        <button class="btn secondary small" type="button" id="copyBtn">Copy</button>
       </div>
       <div class="actions">
-        <a id="installLink" class="btn" href="#">Install in Stremio</a>
+        <button class="btn" type="button" id="copyBtn">Copy HTTP URL (Best for Local / nuvio-rs)</button>
+        <a id="installLink" class="btn secondary" href="#">Open stremio:// Link</a>
         <button class="btn secondary" type="button" id="saveBtn">Save Settings</button>
       </div>
+      <span class="hint" style="margin-top:8px">
+        Tip: some apps (including <code>nuvio-rs</code>) rewrite <code>stremio://</code> links to <code>https://</code>. For local <code>127.0.0.1</code> installs, copy and paste the <strong><code>http://</code></strong> URL above directly into the Addons box.
+      </span>
       <div id="status"></div>
       <div id="envWarning" class="env-note" style="display:none"></div>
     </div>
