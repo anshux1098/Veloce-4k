@@ -1,0 +1,48 @@
+# veloce-4k configuration (managed by /configure UI; overridden by env / .env)
+
+[server]
+bind_addr = "127.0.0.1"
+port = 7000
+# secret_key = ""
+# public_base_url = ""
+require_auth = false
+trust_proxy_headers = false
+
+[proxy]
+direct_link_mode = false
+allow_torrent_streams = true
+ring_buffer_mb = 128
+chunk_size_kb = 2048
+prefetch_workers = 8
+head_prefetch_kb = 2048
+tail_prefetch_kb = 2048
+idle_timeout_secs = 30
+stream_token_ttl_secs = 14400
+hls_max_concurrent_segs = 12
+
+[resolution]
+fourk_wait_ms = 4000
+fourk_grace_ms = 500
+hard_deadline_ms = 6500
+bg_upgrade_cap_ms = 12000
+stream_cache_ttl_secs = 3600
+provider_cooldown_secs = 60
+sqlite_path = "./data/veloce4k.db"
+strict_quality_only = true
+english_first = true
+
+[providers]
+enable_4khdhub = true
+fourkhdhub_urls = ["https://4khdhub.dad", "https://4khdhub.fans"]
+enable_vidrock = true
+vidrock_base_url = "https://vidrock.net"
+enable_opensubtitles = true
+opensubtitles_url = "https://opensubtitles-v3.strem.io"
+cinemeta_base_url = "https://v3-cinemeta.strem.io"
+upstream_timeout_ms = 4500
+allow_local_upstreams = false
+# remote_config_url = ""
+# tmdb_api_key = ""
+
+# External Stremio addon URLs (HTTP or P2P infoHash; secrets redacted from logs & /health)
+upstream_addons = []
