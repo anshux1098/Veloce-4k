@@ -46,7 +46,11 @@ impl FourKhdHubProvider {
         allow_local: bool,
     ) -> Self {
         let pool_hosts = if hosts.is_empty() {
-            vec!["https://4khdhub.dad".to_string(), "https://4khdhub.fans".to_string()]
+            vec![
+                "https://4khdhub.lol".to_string(),
+                "https://4khdhub.dad".to_string(),
+                "https://4khdhub.fans".to_string(),
+            ]
         } else {
             hosts
         };
@@ -108,15 +112,33 @@ impl FourKhdHubProvider {
                 .get(&search_url)
                 .header("User-Agent", DESKTOP_CHROME_UA)
                 .header("Referer", format!("{base_url}/"))
-                .timeout(Duration::from_millis(2500))
+                .timeout(Duration::from_millis(3500))
                 .send()
                 .await
             {
                 Ok(resp) if resp.status().is_success() => {
+                    let effective_origin = format!(
+                        "{}://{}",
+                        resp.url().scheme(),
+                        resp.url().host_str().unwrap_or("")
+                    );
+                    let active_origin = if effective_origin.ends_with("://")
+                        || effective_origin.eq_ignore_ascii_case(&base_url)
+                    {
+                        base_url.clone()
+                    } else {
+                        // Promote live redirected origin (e.g. .dad -> .lol) so subsequent lookups skip 302 overhead.
+                        let mut updated = self.pool.ranked_hosts();
+                        if !updated.iter().any(|h| h.eq_ignore_ascii_case(&effective_origin)) {
+                            updated.insert(0, effective_origin.clone());
+                            self.pool.replace_hosts(updated);
+                        }
+                        effective_origin
+                    };
                     match resp.text().await {
                         Ok(text) => {
-                            self.pool.record_ok(&base_url, t0.elapsed().as_millis() as u64);
-                            html_opt = Some((base_url, text));
+                            self.pool.record_ok(&active_origin, t0.elapsed().as_millis() as u64);
+                            html_opt = Some((active_origin, text));
                             break;
                         }
                         Err(e) => {

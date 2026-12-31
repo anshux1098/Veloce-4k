@@ -33,7 +33,7 @@ english_first = true
 
 [providers]
 enable_4khdhub = true
-fourkhdhub_urls = ["https://4khdhub.dad", "https://4khdhub.fans"]
+fourkhdhub_urls = ["https://4khdhub.lol", "https://4khdhub.dad", "https://4khdhub.fans"]
 enable_vidrock = true
 vidrock_base_url = "https://vidrock.net"
 enable_opensubtitles = true
