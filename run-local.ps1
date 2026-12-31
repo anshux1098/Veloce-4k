@@ -32,6 +32,22 @@ if ($Port -gt 0) {
 $profileArgs = if ($DebugBuild) { @('build', '--bin', 'veloce-4k') } else { @('build', '--release', '--bin', 'veloce-4k') }
 $profileDir = if ($DebugBuild) { 'debug' } else { 'release' }
 
+# On Windows ARM64, ring/rustls requires clang.exe; auto-wire VS LLVM if not already on PATH.
+if (-not (Get-Command clang.exe -ErrorAction SilentlyContinue)) {
+    $clangCandidates = @(
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\ARM64\bin",
+        "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\ARM64\bin",
+        "C:\Program Files\LLVM\bin"
+    )
+    foreach ($dir in $clangCandidates) {
+        if (Test-Path (Join-Path $dir 'clang.exe')) {
+            $env:PATH = "$dir;$env:PATH"
+            Write-Host "[+] Added Clang to PATH: $dir" -ForegroundColor DarkGray
+            break
+        }
+    }
+}
+
 Write-Host "[*] Building veloce-4k ($profileDir)..." -ForegroundColor Cyan
 cargo @profileArgs
 if ($LASTEXITCODE -ne 0) {

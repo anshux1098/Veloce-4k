@@ -332,7 +332,7 @@ fn filter_tracker_sources(sources: Vec<String>) -> Vec<String> {
 
 fn parse_seeders(text: &str) -> Option<u32> {
     static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"(?:👤|seeders?:?\s*|S:\s*)(\d+)").unwrap());
+    let re = RE.get_or_init(|| Regex::new(r"(?:👤\s*|seeders?:?\s*|S:\s*)(\d+)").unwrap());
     re.captures(text).and_then(|c| c[1].parse::<u32>().ok())
 }
 

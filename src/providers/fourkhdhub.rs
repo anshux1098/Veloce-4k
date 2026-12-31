@@ -1,6 +1,6 @@
 use crate::cache::{CacheStore, ProviderMapping};
 use crate::model::{
-    Container, ContentId, HttpHeaders, MediaSource, StreamCandidate, SubtitleItem, TitleMeta,
+    ContentId, HttpHeaders, MediaSource, StreamCandidate, SubtitleItem, TitleMeta,
 };
 use crate::net::host_pool::HostPool;
 use crate::net::security::{format_reqwest_err, now_unix_secs, validate_outbound_url};
@@ -506,7 +506,7 @@ impl StreamProvider for FourKhdHubProvider {
 }
 
 /// Desktop 4K-first candidate priority (fixes reference repo which penalized 4K/Remux/>6GB!).
-pub fn desktop_4k_candidate_priority(cand: &ReleaseCandidate) -> i32 {
+fn desktop_4k_candidate_priority(cand: &ReleaseCandidate) -> i32 {
     let lower = cand.title.to_ascii_lowercase();
     let mut s = 0i32;
     if lower.contains("2160p") || lower.contains("4k") || lower.contains("uhd") {

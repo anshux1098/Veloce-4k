@@ -39,6 +39,7 @@ pub async fn fetch_aggregated_subtitles(
         .map(|s| format!("/{s}"))
         .unwrap_or_default();
 
+    let hash_match = extra_seg.contains("videoHash=");
     let futs = bases.into_iter().map(|base| {
         let client = client.clone();
         let url = format!(
@@ -68,7 +69,6 @@ pub async fn fetch_aggregated_subtitles(
             let Ok(parsed) = serde_json::from_slice::<SubResponse>(&body) else {
                 return Vec::new();
             };
-            let hash_match = extra_seg.contains("videoHash=");
             parsed
                 .subtitles
                 .into_iter()
