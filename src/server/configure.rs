@@ -167,15 +167,22 @@ fn verify_mutation_guards(headers: &HeaderMap, state: &AppState) -> Result<(), S
     Ok(())
 }
 
+pub async fn csrf_mutation_middleware(
+    State(state): State<Arc<AppState>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if let Err(code) = verify_mutation_guards(req.headers(), &state) {
+        return code.into_response();
+    }
+    next.run(req).await
+}
+
 pub async fn post_config_api(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(payload): Json<ConfigUpdatePayload>,
 ) -> Response {
-    if let Err(code) = verify_mutation_guards(&headers, &state) {
-        return code.into_response();
-    }
-
     let cur = state.engine.active_config();
     let mut next = (*cur).clone();
     let mut restart_required = false;
@@ -337,13 +344,8 @@ pub async fn post_config_api(
 /// - Returns ONLY `{ ok, addonName?, resources?, errorCode }` (never leaks raw bodies/URLs).
 pub async fn post_test_upstream(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(payload): Json<TestUpstreamPayload>,
 ) -> Response {
-    if let Err(code) = verify_mutation_guards(&headers, &state) {
-        return code.into_response();
-    }
-
     // Simple 10/min rate limit
     let now = Instant::now();
     let mut allowed = true;

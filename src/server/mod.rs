@@ -76,11 +76,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .layer(stremio_cors.clone());
 
     // Admin / configure routes: NO permissive CORS, strict Host + CSRF guards.
+    let mutation_routes = Router::new()
+        .route("/api/config", post(configure::post_config_api))
+        .route("/api/test-upstream", post(configure::post_test_upstream))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            configure::csrf_mutation_middleware,
+        ));
+
     let admin_routes = Router::new()
         .route("/", get(root_redirect))
         .route("/configure", get(configure::get_configure_html))
-        .route("/api/config", get(configure::get_config_api).post(configure::post_config_api))
-        .route("/api/test-upstream", post(configure::post_test_upstream))
+        .route("/api/config", get(configure::get_config_api))
+        .merge(mutation_routes)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             localhost_host_guard,
