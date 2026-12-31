@@ -45,7 +45,7 @@ impl FourKhdHubProvider {
         cache: Arc<CacheStore>,
         allow_local: bool,
     ) -> Self {
-        let pool_hosts = if hosts.is_empty() {
+        let mut pool_hosts = if hosts.is_empty() {
             vec![
                 "https://4khdhub.lol".to_string(),
                 "https://4khdhub.dad".to_string(),
@@ -54,6 +54,13 @@ impl FourKhdHubProvider {
         } else {
             hosts
         };
+        if let Some(promoted) = cache.get_kv("4kh:active_origin") {
+            if validate_outbound_url(&promoted, allow_local, allow_local)
+                && !pool_hosts.iter().any(|h| h.eq_ignore_ascii_case(&promoted))
+            {
+                pool_hosts.insert(0, promoted);
+            }
+        }
         Self {
             client,
             pool: Arc::new(HostPool::new(pool_hosts)),
@@ -127,12 +134,17 @@ impl FourKhdHubProvider {
                     {
                         base_url.clone()
                     } else {
-                        // Promote live redirected origin (e.g. .dad -> .lol) so subsequent lookups skip 302 overhead.
+                        // Promote live redirected origin (e.g. .dad -> .lol) so subsequent lookups & restarts skip 302 overhead.
                         let mut updated = self.pool.ranked_hosts();
                         if !updated.iter().any(|h| h.eq_ignore_ascii_case(&effective_origin)) {
                             updated.insert(0, effective_origin.clone());
                             self.pool.replace_hosts(updated);
                         }
+                        self.cache.put_kv(
+                            "4kh:active_origin",
+                            &effective_origin,
+                            now_unix_secs().saturating_add(7 * 86400),
+                        );
                         effective_origin
                     };
                     match resp.text().await {
@@ -210,7 +222,7 @@ impl FourKhdHubProvider {
                 .get(&target)
                 .header("User-Agent", DESKTOP_CHROME_UA)
                 .header("Referer", format!("{base_url}/"))
-                .timeout(Duration::from_millis(2500))
+                .timeout(Duration::from_millis(3500))
                 .send()
                 .await
             {

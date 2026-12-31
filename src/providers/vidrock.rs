@@ -121,8 +121,9 @@ impl StreamProvider for VidRockProvider {
             let Some(meta) = ctx.title_meta else {
                 return Ok(ProviderOutput::default());
             };
+            let key = ctx.tmdb_api_key.or(self.tmdb_api_key.as_deref());
             let Some(tmdb_id) =
-                resolve_tmdb_id(&self.client, &self.cache, meta, self.tmdb_api_key.as_deref()).await
+                resolve_tmdb_id(&self.client, &self.cache, meta, key).await
             else {
                 return Ok(ProviderOutput::default());
             };
