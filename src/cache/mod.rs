@@ -597,6 +597,49 @@ impl CacheStore {
         }
     }
 
+    /// Insert targets into bounded RAM immediately and persist all of them in a single
+    /// background `spawn_blocking` SQLite transaction (never blocks Tokio async threads).
+    pub fn register_targets_batch(&self, targets: Vec<RegisteredTarget>) {
+        if targets.is_empty() {
+            return;
+        }
+        let mut to_persist = Vec::with_capacity(targets.len());
+        for t in targets {
+            let id = t.id.clone();
+            let exp = t.expires_at;
+            self.insert_bounded(
+                &self.target_ram,
+                MAX_RAM_TARGETS,
+                id.clone(),
+                Arc::new(t.clone()),
+                exp,
+            );
+            to_persist.push((id, t, exp));
+        }
+        let writer = Arc::clone(&self.writer);
+        let _ = tokio::task::spawn_blocking(move || {
+            let Ok(mut conn) = writer.lock() else {
+                return;
+            };
+            let Ok(tx) = conn.transaction() else {
+                return;
+            };
+            {
+                let Ok(mut stmt) = tx.prepare_cached(
+                    "INSERT OR REPLACE INTO registered_targets(id, payload_json, expires_at) VALUES(?1, ?2, ?3)",
+                ) else {
+                    return;
+                };
+                for (id, t, exp) in to_persist {
+                    if let Ok(json) = serde_json::to_string(&t) {
+                        let _ = stmt.execute(params![id, json, exp as i64]);
+                    }
+                }
+            }
+            let _ = tx.commit();
+        });
+    }
+
     pub fn get_target(&self, id: &str) -> Option<RegisteredTarget> {
         let now = now_unix_secs();
         if let Some(e) = self.target_ram.get(id) {
