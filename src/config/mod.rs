@@ -9,7 +9,11 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-pub const DEFAULT_FOURKHDHUB_URLS: &[&str] = &["https://4khdhub.dad", "https://4khdhub.fans"];
+pub const DEFAULT_FOURKHDHUB_URLS: &[&str] = &[
+    "https://4khdhub.lol",
+    "https://4khdhub.dad",
+    "https://4khdhub.fans",
+];
 pub const DEFAULT_VIDROCK_URL: &str = "https://vidrock.net";
 pub const DEFAULT_CINEMETA_URL: &str = "https://v3-cinemeta.strem.io";
 pub const DEFAULT_OPENSUBTITLES_URL: &str = "https://opensubtitles-v3.strem.io";
