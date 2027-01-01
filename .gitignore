@@ -1,0 +1,11 @@
+/target
+/.env
+/config.toml
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
