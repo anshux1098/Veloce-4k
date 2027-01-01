@@ -21,6 +21,10 @@ jobs:
             target: x86_64-pc-windows-msvc
             artifact: veloce-4k-windows-x86_64.exe
             binary: veloce-4k.exe
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            artifact: veloce-4k-windows-arm64.exe
+            binary: veloce-4k.exe
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: veloce-4k-linux-x86_64
@@ -38,6 +42,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      - name: Ensure Clang on PATH (Windows ARM64)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command clang.exe -ErrorAction SilentlyContinue)) {
+            $dir = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter "clang.exe" -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match 'Llvm\\ARM64\\bin\\clang\.exe$' } |
+              Select-Object -First 1 -ExpandProperty DirectoryName
+            if ($dir) { $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+          }
 
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }} --bin veloce-4k
