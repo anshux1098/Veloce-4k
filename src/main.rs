@@ -171,7 +171,18 @@ async fn async_main() -> Result<()> {
         }
     };
 
-    info!("veloce-4k listening on http://{addr} (auth_mode={auth_mode:?}, ring_buffer_mb={})", engine.active_config().file.proxy.ring_buffer_mb);
+    let v6_listener = if bind_ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
+        let v6_addr = SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), port);
+        TcpListener::bind(v6_addr).await.ok()
+    } else {
+        None
+    };
+
+    if v6_listener.is_some() {
+        info!("veloce-4k listening on http://{addr} and http://[::1]:{port} (auth_mode={auth_mode:?}, ring_buffer_mb={})", engine.active_config().file.proxy.ring_buffer_mb);
+    } else {
+        info!("veloce-4k listening on http://{addr} (auth_mode={auth_mode:?}, ring_buffer_mb={})", engine.active_config().file.proxy.ring_buffer_mb);
+    }
     println!();
     println!("============================================================");
     println!(" veloce-4k is running!");
@@ -186,9 +197,16 @@ async fn async_main() -> Result<()> {
         open_browser(&configure_url);
     }
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    if let Some(l6) = v6_listener {
+        let app6 = app.clone();
+        let s4 = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+        let s6 = axum::serve(l6, app6).with_graceful_shutdown(shutdown_signal());
+        let _ = tokio::join!(s4, s6);
+    } else {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
+    }
 
     // Clean Windows-safe shutdown order: cancel proxy -> abort sweeper -> checkpoint WAL.
     sweep_task.abort();

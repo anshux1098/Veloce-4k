@@ -18,6 +18,10 @@ pub async fn get_health(State(state): State<Arc<AppState>>) -> impl IntoResponse
     Json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
+        "companionApiVersion": 1,
+        "perClientDirectMode": true,
+        "prewarmEndpoint": true,
+        "fourkhdhubActiveOrigin": state.engine.fourkhdhub_active_origin(),
         "authMode": cfg.auth_mode,
         "directLinkMode": cfg.file.proxy.direct_link_mode,
         "allowTorrentStreams": cfg.file.proxy.allow_torrent_streams,
@@ -53,20 +57,22 @@ pub async fn play_proxy(
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    // Trigger next-episode prewarming in the background for TV series.
-    if let (Some(ref mt), Some(ref imdb), Some(s), Some(e)) = (
-        &target.media_type,
-        &target.imdb_id,
-        target.season,
-        target.episode,
-    ) {
-        if mt == "series" {
-            state.engine.spawn_next_episode_prewarm(ContentId {
-                media_type: MediaType::Series,
-                imdb_id: imdb.clone(),
-                season: Some(s),
-                episode: Some(e),
-            });
+    // Trigger next-episode prewarming in the background for TV series ONLY on GET (never on HEAD probes).
+    if method == Method::GET {
+        if let (Some(ref mt), Some(ref imdb), Some(s), Some(e)) = (
+            &target.media_type,
+            &target.imdb_id,
+            target.season,
+            target.episode,
+        ) {
+            if mt == "series" {
+                state.engine.spawn_next_episode_prewarm(ContentId {
+                    media_type: MediaType::Series,
+                    imdb_id: imdb.clone(),
+                    season: Some(s),
+                    episode: Some(e),
+                });
+            }
         }
     }
 

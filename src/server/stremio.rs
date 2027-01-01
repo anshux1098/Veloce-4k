@@ -1,10 +1,12 @@
 use crate::config::user_prefs::UserPrefs;
 use crate::model::{
     ContentId, MediaSource, RegisteredTarget, StremioBehaviorHints, StremioProxyHeaders,
-    StremioStream, StremioSubtitle,
+    StremioStream, StremioSubtitle, VeloceStreamMeta,
 };
 use crate::net::security::{now_unix_secs, TokenKind};
-use crate::providers::ranking::{build_binge_group, filter_dedup_and_rank, format_stream_card};
+use crate::providers::ranking::{
+    build_binge_group, filter_dedup_and_rank, format_stream_card, select_with_http_reserve,
+};
 use crate::server::{infer_public_base, AppState, PrebuiltStreamResponse};
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -107,8 +109,17 @@ async fn handle_stream(
 
     let cfg = state.engine.active_config();
     let public_base = infer_public_base(&headers, &state);
+    let client_direct = headers
+        .get("x-veloce-client")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("nuvio-rs"))
+        .unwrap_or(false);
     let prefs_key = prefs.map(|p| p.encode_b64()).unwrap_or_default();
-    let resp_cache_key = format!("{}|{prefs_key}|{public_base}", content.cache_key());
+    let resp_cache_key = format!(
+        "{}|{prefs_key}|{}|{public_base}",
+        content.cache_key(),
+        if client_direct { "direct" } else { "std" }
+    );
     let now = now_unix_secs();
 
     // Zero-copy fast path: serve pre-ranked, pre-serialized JSON Bytes directly (~0.2ms, zero allocations).
@@ -124,28 +135,47 @@ async fn handle_stream(
             );
             resp.headers_mut()
                 .insert(header::CACHE_CONTROL, hit.cache_control.clone());
+            resp.headers_mut()
+                .insert(header::VARY, HeaderValue::from_static("X-Veloce-Client"));
             return resp;
         }
     }
 
     let meta = state.cache.get_imdb_meta(&content.imdb_id, 30 * 86400);
-    let mut ranked = filter_dedup_and_rank(&bundle.streams, content.media_type, meta.as_ref(), &cfg, prefs);
-    // Keep top 50 ranked, deduplicated streams so Stremio/nuvio-rs UI stays snappy.
-    const MAX_RETURNED_STREAMS: usize = 50;
-    ranked.truncate(MAX_RETURNED_STREAMS);
+    let ranked_all = filter_dedup_and_rank(&bundle.streams, content.media_type, meta.as_ref(), &cfg, prefs);
+    // Reserve up to 15 HTTP/HLS slots alongside the top 40 overall so P2P addons never bury direct streams.
+    let ranked = select_with_http_reserve(ranked_all, 40, 15);
     let direct_mode = prefs
         .and_then(|p| p.direct_link_mode)
-        .unwrap_or(cfg.file.proxy.direct_link_mode);
+        .unwrap_or(cfg.file.proxy.direct_link_mode)
+        || client_direct;
     let ttl = cfg.file.proxy.stream_token_ttl_secs;
 
     let has_fallback = ranked.iter().any(|(s, _)| s.is_fallback);
     let mut out_streams = Vec::with_capacity(ranked.len());
     let mut persist_targets = Vec::new();
 
-    for (cand, _) in ranked {
+    for (cand, score) in ranked {
         let (name, description) = format_stream_card(&cand, direct_mode);
         let binge_group = build_binge_group(&cand);
         let not_web_ready = cand.is_not_web_ready().then_some(true);
+        let hdr_str = cand.hdr.label();
+        let seeders = match &cand.source {
+            MediaSource::Torrent { seeders, .. } => *seeders,
+            MediaSource::Http { .. } => None,
+        };
+        let veloce_meta = Some(VeloceStreamMeta {
+            provider_id: cand.provider_id.clone(),
+            resolution: cand.resolution.label().to_string(),
+            hdr: (!hdr_str.is_empty()).then_some(hdr_str),
+            source_tier: cand.source_tier.label().to_string(),
+            video_codec: cand.video_codec.label().to_string(),
+            audio_codec: cand.audio_codec.label().to_string(),
+            seeders,
+            score,
+            is_complete: bundle.is_complete,
+            is_fallback: cand.is_fallback,
+        });
 
         match &cand.source {
             MediaSource::Torrent {
@@ -168,6 +198,7 @@ async fn handle_stream(
                         video_size: cand.file_size_bytes,
                         not_web_ready,
                         proxy_headers: None,
+                        veloce: veloce_meta,
                     }),
                 });
             }
@@ -184,6 +215,15 @@ async fn handle_stream(
                     }
                     if let Some(ref o) = req_headers.origin {
                         ph_map.insert("Origin".to_string(), o.clone());
+                    }
+                    if let Some(ref ua) = req_headers.user_agent {
+                        ph_map.insert("User-Agent".to_string(), ua.clone());
+                    }
+                    if let Some(ref c) = req_headers.cookie {
+                        ph_map.insert("Cookie".to_string(), c.clone());
+                    }
+                    for (k, v) in &req_headers.extra {
+                        ph_map.insert(k.clone(), v.clone());
                     }
                     let ph = (!ph_map.is_empty()).then_some(StremioProxyHeaders { request: ph_map });
                     (url.clone(), ph)
@@ -233,6 +273,7 @@ async fn handle_stream(
                         video_size: cand.file_size_bytes,
                         not_web_ready,
                         proxy_headers,
+                        veloce: veloce_meta,
                     }),
                 });
             }
@@ -278,7 +319,40 @@ async fn handle_stream(
         HeaderValue::from_static("application/json"),
     );
     resp.headers_mut().insert(header::CACHE_CONTROL, cache_ctrl);
+    resp.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("X-Veloce-Client"));
     resp
+}
+
+pub async fn post_prewarm(
+    State(state): State<Arc<AppState>>,
+    Path((media_type, id)): Path<(String, String)>,
+) -> Response {
+    handle_prewarm(state, &media_type, &id).await
+}
+
+pub async fn post_prewarm_cfg(
+    State(state): State<Arc<AppState>>,
+    Path((_cfg, media_type, id)): Path<(String, String, String)>,
+) -> Response {
+    handle_prewarm(state, &media_type, &id).await
+}
+
+async fn handle_prewarm(state: Arc<AppState>, media_type: &str, raw_id: &str) -> Response {
+    let Ok(content) = ContentId::parse(media_type, raw_id) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "queued": false }))).into_response();
+    };
+    let key = content.cache_key();
+    let engine = Arc::clone(&state.engine);
+    let c = content.clone();
+    tokio::spawn(async move {
+        let _ = engine.resolve_streams_bundle(&c).await;
+    });
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "queued": true, "cacheKey": key })),
+    )
+        .into_response()
 }
 
 pub async fn get_subtitles(

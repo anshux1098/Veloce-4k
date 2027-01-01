@@ -347,3 +347,90 @@ async fn configure_guards_block_rebinding_csrf_and_preserve_masked_keys() {
         .raw_url
         .contains("TOPSECRETKEY"));
 }
+
+#[tokio::test]
+async fn companion_api_per_client_direct_veloce_hints_prewarm_and_health() {
+    let fhd_hits = Arc::new(AtomicUsize::new(0));
+    let uhd_hits = Arc::new(AtomicUsize::new(0));
+    let (fhd_base, _, meta_base) =
+        spawn_mock_upstream(Arc::clone(&fhd_hits), Arc::clone(&uhd_hits), 50).await;
+
+    let mut cfg = RuntimeConfig::default();
+    cfg.file.providers.enable_4khdhub = false;
+    cfg.file.providers.enable_vidrock = false;
+    cfg.file.providers.cinemeta_base_url = meta_base;
+    cfg.file.providers.upstream_addons = vec![make_upstream_entry(&fhd_base, true)];
+
+    let state = build_test_state(cfg);
+    let app = build_router(state);
+
+    // 1. /health capabilities
+    let rh = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .header(header::HOST, "127.0.0.1:7000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rh.status(), StatusCode::OK);
+    let hjson: Value = serde_json::from_slice(&rh.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(hjson["companionApiVersion"], 1);
+    assert_eq!(hjson["perClientDirectMode"], true);
+    assert_eq!(hjson["prewarmEndpoint"], true);
+    assert!(hjson["fourkhdhubActiveOrigin"].is_string());
+
+    // 2. Standard client receives /play/ proxy URL + Vary: X-Veloce-Client + behaviorHints.veloce
+    let r_std = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/stream/movie/tt7777771.json")
+                .header(header::HOST, "127.0.0.1:7000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_std.headers().get(header::VARY).unwrap(), "X-Veloce-Client");
+    let std_json: Value = serde_json::from_slice(&r_std.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(std_json["streams"][0]["url"].as_str().unwrap().contains("/play/"));
+    assert_eq!(std_json["streams"][0]["behaviorHints"]["veloce"]["resolution"], "1080p");
+    assert_eq!(std_json["streams"][0]["behaviorHints"]["veloce"]["isComplete"], true);
+
+    // 3. X-Veloce-Client: nuvio-rs receives raw direct upstream URL (separate cache key!)
+    let r_dir = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/stream/movie/tt7777771.json")
+                .header(header::HOST, "127.0.0.1:7000")
+                .header("x-veloce-client", "nuvio-rs")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_dir.headers().get(header::VARY).unwrap(), "X-Veloce-Client");
+    let dir_json: Value = serde_json::from_slice(&r_dir.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(dir_json["streams"][0]["url"], "https://cdn.example.com/dune-1080p.mp4");
+
+    // 4. POST /prewarm returns 202 Accepted
+    let r_pw = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/prewarm/movie/tt7777771.json")
+                .header(header::HOST, "127.0.0.1:7000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_pw.status(), StatusCode::ACCEPTED);
+    let pw_json: Value = serde_json::from_slice(&r_pw.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(pw_json["queued"], true);
+}

@@ -56,12 +56,17 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     let stremio_cors = CorsLayer::new()
         .allow_origin(Any)
-        .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
-        .allow_headers([header::RANGE, header::CONTENT_TYPE])
+        .allow_methods([Method::GET, Method::HEAD, Method::POST, Method::OPTIONS])
+        .allow_headers([
+            header::RANGE,
+            header::CONTENT_TYPE,
+            header::HeaderName::from_static("x-veloce-client"),
+        ])
         .expose_headers([
             header::CONTENT_LENGTH,
             header::CONTENT_RANGE,
             header::ACCEPT_RANGES,
+            header::VARY,
         ]);
 
     let stremio_routes = Router::new()
@@ -83,6 +88,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/c/{cfg}/subtitles/{media_type}/{id}",
             get(stremio::get_subtitles_cfg),
         )
+        .route("/prewarm/{media_type}/{id}", post(stremio::post_prewarm))
+        .route("/c/{cfg}/prewarm/{media_type}/{id}", post(stremio::post_prewarm_cfg))
         .route("/health", get(media::get_health))
         .layer(middleware::from_fn(pna_header_middleware))
         .layer(stremio_cors.clone());
