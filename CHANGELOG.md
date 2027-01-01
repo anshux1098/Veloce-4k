@@ -2,6 +2,15 @@
 
 All notable changes to **veloce-4k** are documented here.
 
+## [0.1.2] - 2027-01-01
+
+### Performance & Polish
+- **Zero-copy pre-serialized `Bytes` `/stream` cache:** Warm cache hits bypass re-ranking, card formatting, and JSON serialization completely (dropping warm `/stream` p50 from ~2.9 ms to ~0.2 ms with zero per-request allocations).
+- **Parallel Cinemeta + `UPSTREAM_ADDON_URLS` cold start:** IMDb-ID upstream addons (Torrentio, Comet, MediaFusion, StremThru) launch at `t = 0` in parallel with Cinemeta instead of waiting behind Cinemeta's HTTP roundtrip.
+- **Zero-allocation audio tokenizer (`classify_audio`) & incremental fan-out evaluation:** Eliminated per-token heap `String` allocations and redundant full-list re-ranking on every provider tick.
+- **Torrent release deduplication:** Collapses duplicate torrents of the exact same release (`(release_stem, resolution, size_bucket)`), keeping the highest-seeder copy for cleaner top-5 variety.
+- **Faster cold-start default:** Lowered default `fourk_wait_ms` from `4000 ms` to `2500 ms` (with background 4K upgrades still active).
+
 ## [0.1.1] - 2027-01-01
 
 ### Fixed & Improved
