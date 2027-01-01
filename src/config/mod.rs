@@ -132,7 +132,7 @@ pub struct ResolutionSection {
 impl Default for ResolutionSection {
     fn default() -> Self {
         Self {
-            fourk_wait_ms: 4000,
+            fourk_wait_ms: 2500,
             fourk_grace_ms: 500,
             hard_deadline_ms: 6500,
             bg_upgrade_cap_ms: 12000,

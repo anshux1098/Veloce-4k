@@ -22,7 +22,7 @@ pub enum AudioClass {
     BlockedDub,
 }
 
-/// Single-pass ASCII tokenizer classifying stream audio language for the English-first policy.
+/// Zero-allocation single-pass ASCII tokenizer classifying stream audio language.
 pub fn classify_audio(
     stream: &StreamCandidate,
     original_language: Option<&str>,
@@ -31,25 +31,27 @@ pub fn classify_audio(
     let mut has_en = false;
     let mut has_blocked = false;
     let mut has_original = false;
-    let orig_low = original_language.map(|s| s.trim().to_ascii_lowercase());
+    let orig_trimmed = original_language.map(str::trim).filter(|s| !s.is_empty());
 
     let mut check_text = |text: &str| {
         for tok in text
             .split(|c: char| !c.is_ascii_alphanumeric())
             .filter(|t| !t.is_empty())
         {
-            let low = tok.to_ascii_lowercase();
-            if matches!(low.as_str(), "en" | "eng" | "english") {
+            if tok.eq_ignore_ascii_case("en")
+                || tok.eq_ignore_ascii_case("eng")
+                || tok.eq_ignore_ascii_case("english")
+            {
                 has_en = true;
-            } else if low == "original" {
+            } else if tok.eq_ignore_ascii_case("original") {
                 has_original = true;
             }
-            if let Some(ref orig) = orig_low {
-                if !orig.is_empty() && low == *orig {
+            if let Some(orig) = orig_trimmed {
+                if tok.eq_ignore_ascii_case(orig) {
                     has_original = true;
                 }
             }
-            if blocked_tokens.iter().any(|b| b == &low) {
+            if blocked_tokens.iter().any(|b| tok.eq_ignore_ascii_case(b)) {
                 has_blocked = true;
             }
         }
@@ -478,6 +480,7 @@ fn sort_scored(list: &mut [(StreamCandidate, i32)]) {
 
 fn dedup_streams(list: Vec<(StreamCandidate, i32)>) -> Vec<(StreamCandidate, i32)> {
     let mut torrent_map: HashMap<(String, u32), usize> = HashMap::new();
+    let mut torrent_releases: HashSet<(String, Resolution, u64)> = HashSet::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
     let mut release_counts: HashMap<(String, Resolution, u64), HashSet<String>> = HashMap::new();
     let mut out: Vec<(StreamCandidate, i32)> = Vec::new();
@@ -506,6 +509,13 @@ fn dedup_streams(list: Vec<(StreamCandidate, i32)>) -> Vec<(StreamCandidate, i32
                         *dst_seeders = (*dst_seeders).max(*seeders);
                     }
                     continue;
+                }
+                // Collapse duplicate torrents of the exact same release (keeps highest-seeder copy).
+                if let Some(stem) = cand.filename.as_deref().map(normalize_release_stem).filter(|s| s.len() >= 12) {
+                    let bucket = cand.file_size_bytes.unwrap_or(0) / (50 * 1024 * 1024);
+                    if !torrent_releases.insert((stem, cand.resolution, bucket)) {
+                        continue;
+                    }
                 }
                 torrent_map.insert(key, out.len());
                 out.push((cand, score));
