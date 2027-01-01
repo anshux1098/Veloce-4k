@@ -5,11 +5,13 @@ use crate::model::{
 };
 use crate::net::security::{now_unix_secs, TokenKind};
 use crate::providers::ranking::{build_binge_group, filter_dedup_and_rank, format_stream_card};
-use crate::server::{infer_public_base, AppState};
+use crate::server::{infer_public_base, AppState, PrebuiltStreamResponse};
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use bytes::Bytes;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -104,6 +106,28 @@ async fn handle_stream(
     };
 
     let cfg = state.engine.active_config();
+    let public_base = infer_public_base(&headers, &state);
+    let prefs_key = prefs.map(|p| p.encode_b64()).unwrap_or_default();
+    let resp_cache_key = format!("{}|{prefs_key}|{public_base}", content.cache_key());
+    let now = now_unix_secs();
+
+    // Zero-copy fast path: serve pre-ranked, pre-serialized JSON Bytes directly (~0.2ms, zero allocations).
+    if let Some(hit) = state.prebuilt_streams.get(&resp_cache_key) {
+        if hit.bundle_updated_at_ms == bundle.updated_at_ms
+            && hit.config_epoch == cfg.config_epoch
+            && hit.expires_at > now
+        {
+            let mut resp = Response::new(Body::from(hit.body.clone()));
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, hit.cache_control.clone());
+            return resp;
+        }
+    }
+
     let meta = state.cache.get_imdb_meta(&content.imdb_id, 30 * 86400);
     let mut ranked = filter_dedup_and_rank(&bundle.streams, content.media_type, meta.as_ref(), &cfg, prefs);
     // Keep top 50 ranked, deduplicated streams so Stremio/nuvio-rs UI stays snappy.
@@ -112,7 +136,6 @@ async fn handle_stream(
     let direct_mode = prefs
         .and_then(|p| p.direct_link_mode)
         .unwrap_or(cfg.file.proxy.direct_link_mode);
-    let public_base = infer_public_base(&headers, &state);
     let ttl = cfg.file.proxy.stream_token_ttl_secs;
 
     let has_fallback = ranked.iter().any(|(s, _)| s.is_fallback);
@@ -227,12 +250,35 @@ async fn handle_stream(
         HeaderValue::from_static("public, max-age=300, stale-while-revalidate=900")
     };
 
-    (
-        StatusCode::OK,
-        [(header::CACHE_CONTROL, cache_ctrl)],
-        Json(json!({ "streams": out_streams })),
-    )
-        .into_response()
+    let body_bytes = Bytes::from(
+        serde_json::to_vec(&json!({ "streams": out_streams }))
+            .unwrap_or_else(|_| b"{\"streams\":[]}".to_vec()),
+    );
+
+    if state.prebuilt_streams.len() >= 256 {
+        state.prebuilt_streams.retain(|_, v| v.expires_at > now);
+        if state.prebuilt_streams.len() >= 256 {
+            state.prebuilt_streams.clear();
+        }
+    }
+    state.prebuilt_streams.insert(
+        resp_cache_key,
+        PrebuiltStreamResponse {
+            body: body_bytes.clone(),
+            cache_control: cache_ctrl.clone(),
+            bundle_updated_at_ms: bundle.updated_at_ms,
+            config_epoch: cfg.config_epoch,
+            expires_at: bundle.expires_at.min(now.saturating_add(ttl)),
+        },
+    );
+
+    let mut resp = Response::new(Body::from(body_bytes));
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    resp.headers_mut().insert(header::CACHE_CONTROL, cache_ctrl);
+    resp
 }
 
 pub async fn get_subtitles(

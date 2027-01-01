@@ -71,14 +71,17 @@ enum FanoutPhase {
 }
 
 /// Quality-aware parallel fan-out:
+/// - `immediate_providers` (e.g. `UPSTREAM_ADDON_URLS`) launch at t=0 in parallel with Cinemeta.
+/// - `meta_providers` (`4KHDHub`, `VidRock`) launch the instant Cinemeta resolves (no blocking Torrentio!).
 /// - A 1080p hit NEVER aborts pending `can_yield_4k` providers.
-/// - Early exit is permitted ONLY after a verified qualifying 2160p hit (+ short grace).
-/// - When `T_4K_WAIT` expires with 4K providers still running, returns the 1080p bundle with
+/// - Early exit is permitted ONLY after a verified direct HTTP or Debrid-cached 2160p hit (+ short grace).
+/// - When `T_4K_WAIT` expires with 4K providers still running, returns the interim bundle with
 ///   `is_complete = false` and hands remaining 4K tasks to a deduplicated Background 4K Upgrade task.
 pub async fn run_quality_aware_fanout(
-    providers: Vec<Arc<dyn StreamProvider>>,
+    immediate_providers: Vec<Arc<dyn StreamProvider>>,
+    meta_providers: Vec<Arc<dyn StreamProvider>>,
+    meta_fut: BoxFuture<'static, Option<TitleMeta>>,
     content: ContentId,
-    title_meta: Option<TitleMeta>,
     cfg: Arc<RuntimeConfig>,
     cache: Arc<CacheStore>,
     metrics: Arc<ProviderMetrics>,
@@ -93,18 +96,21 @@ pub async fn run_quality_aware_fanout(
     let mut pending_4k: usize = 0;
     let mut spawned_count: usize = 0;
 
-    for provider in providers {
+    let spawn_provider = |provider: Arc<dyn StreamProvider>,
+                          set: &mut JoinSet<TaskOutcome>,
+                          pending_4k: &mut usize,
+                          spawned_count: &mut usize,
+                          title_meta: Option<TitleMeta>| {
         let caps = provider.capabilities().clone();
         let (allowed, _is_probe) = metrics.allow_request(&caps.id, &caps.label);
         if !allowed {
-            continue;
+            return;
         }
         if caps.can_yield_4k {
-            pending_4k += 1;
+            *pending_4k += 1;
         }
-        spawned_count += 1;
+        *spawned_count += 1;
         let c = content.clone();
-        let m = title_meta.clone();
         let allow_torrents = cfg.file.proxy.allow_torrent_streams;
         let direct_link_mode = cfg.file.proxy.direct_link_mode;
         let tmdb_key = cfg.file.providers.tmdb_api_key.clone();
@@ -112,7 +118,7 @@ pub async fn run_quality_aware_fanout(
             let t0 = Instant::now();
             let ctx = QueryContext {
                 content: &c,
-                title_meta: m.as_ref(),
+                title_meta: title_meta.as_ref(),
                 allow_torrents,
                 direct_link_mode,
                 tmdb_api_key: tmdb_key.as_deref(),
@@ -128,11 +134,31 @@ pub async fn run_quality_aware_fanout(
                 result: res,
             }
         });
+    };
+
+    // Launch IMDb-ID providers immediately at t=0 (zero Cinemeta wait!).
+    for provider in immediate_providers {
+        spawn_provider(provider, &mut set, &mut pending_4k, &mut spawned_count, None);
     }
+
+    let mut meta_pending = !meta_providers.is_empty();
+    let mut meta_providers_opt = Some(meta_providers);
+    let mut title_meta: Option<TitleMeta> = None;
+    let mut meta_fut = meta_fut;
+
+    // Reserve pending_4k count for meta-dependent 4K providers until Cinemeta resolves
+    let reserved_meta_4k = meta_providers_opt
+        .as_ref()
+        .map(|v| v.iter().filter(|p| p.capabilities().can_yield_4k).count())
+        .unwrap_or(0);
+    pending_4k += reserved_meta_4k;
 
     let mut raw_streams: Vec<StreamCandidate> = Vec::new();
     let mut raw_subs: Vec<SubtitleItem> = Vec::new();
     let mut had_transient_error = false;
+    let mut has_http_or_cached_4k = false;
+    let mut has_any_4k = false;
+    let mut has_1080 = false;
     let mut phase = FanoutPhase::WaitingAny;
     let mut wait_4k_sleep: Option<Pin<Box<tokio::time::Sleep>>> = None;
     let mut grace_4k_sleep: Option<Pin<Box<tokio::time::Sleep>>> = None;
@@ -141,13 +167,29 @@ pub async fn run_quality_aware_fanout(
     let mut handoff_bg_4k = false;
 
     loop {
-        if set.is_empty() {
+        if set.is_empty() && !meta_pending {
             break;
         }
         tokio::select! {
             biased;
 
-            joined = set.join_next() => {
+            meta_res = meta_fut.as_mut(), if meta_pending => {
+                meta_pending = false;
+                pending_4k = pending_4k.saturating_sub(reserved_meta_4k);
+                title_meta = meta_res;
+                if let Some(m_providers) = meta_providers_opt.take() {
+                    if title_meta.is_some() {
+                        for p in m_providers {
+                            spawn_provider(p, &mut set, &mut pending_4k, &mut spawned_count, title_meta.clone());
+                        }
+                    }
+                }
+                if pending_4k == 0 && (has_http_or_cached_4k || has_any_4k || has_1080) && set.is_empty() {
+                    break;
+                }
+            }
+
+            joined = set.join_next(), if !set.is_empty() => {
                 let Some(Ok(out)) = joined else {
                     continue;
                 };
@@ -157,6 +199,29 @@ pub async fn run_quality_aware_fanout(
                 match out.result {
                     Ok(payload) => {
                         metrics.record_success(&out.id, &out.label, out.latency_ms, payload.streams.len());
+                        // Incremental evaluation over ONLY the newly arrived batch (avoids re-sorting 475 streams per tick).
+                        if !payload.streams.is_empty() {
+                            let batch_ranked = filter_dedup_and_rank(
+                                &payload.streams,
+                                content.media_type,
+                                title_meta.as_ref(),
+                                &cfg,
+                                None,
+                            );
+                            for (s, _) in &batch_ranked {
+                                if !s.is_fallback {
+                                    if s.resolution == Resolution::Uhd2160 {
+                                        has_any_4k = true;
+                                        if matches!(s.source, crate::model::MediaSource::Http { .. }) || s.debrid_cached {
+                                            has_http_or_cached_4k = true;
+                                        }
+                                    }
+                                    if s.resolution >= Resolution::Fhd1080 {
+                                        has_1080 = true;
+                                    }
+                                }
+                            }
+                        }
                         raw_streams.extend(payload.streams);
                         raw_subs.extend(payload.subtitles);
                     }
@@ -168,32 +233,11 @@ pub async fn run_quality_aware_fanout(
                     }
                 }
 
-                // Evaluate current qualifying pool against active filters.
-                let ranked = filter_dedup_and_rank(
-                    &raw_streams,
-                    content.media_type,
-                    title_meta.as_ref(),
-                    &cfg,
-                    None,
-                );
-                let has_http_or_cached_4k = ranked.iter().any(|(s, _)| {
-                    !s.is_fallback
-                        && s.resolution == Resolution::Uhd2160
-                        && (matches!(s.source, crate::model::MediaSource::Http { .. })
-                            || s.debrid_cached)
-                });
-                let has_any_4k = ranked
-                    .iter()
-                    .any(|(s, _)| !s.is_fallback && s.resolution == Resolution::Uhd2160);
-                let has_1080 = ranked
-                    .iter()
-                    .any(|(s, _)| !s.is_fallback && s.resolution >= Resolution::Fhd1080);
-
                 // Only arm the fast 500ms early-exit grace once a direct HTTP or Debrid-cached 4K arrives;
                 // if only P2P infoHash 4K arrived, keep waiting (up to fourk_wait_ms) so built-in HTTP
                 // providers (4KHDHub, VidRock) aren't aborted before they can respond.
                 if has_http_or_cached_4k {
-                    if pending_4k == 0 {
+                    if pending_4k == 0 && !meta_pending {
                         set.abort_all();
                         break;
                     }
@@ -203,7 +247,7 @@ pub async fn run_quality_aware_fanout(
                         grace_4k_sleep = Some(Box::pin(tokio::time::sleep(t_4k_grace)));
                     }
                 } else if has_1080 || has_any_4k {
-                    if pending_4k == 0 {
+                    if pending_4k == 0 && !meta_pending {
                         set.abort_all();
                         break;
                     }
@@ -240,17 +284,7 @@ pub async fn run_quality_aware_fanout(
 
             _ = &mut hard_sleep => {
                 warn!("fan-out hit hard deadline for {}", content.cache_key());
-                let ranked = filter_dedup_and_rank(
-                    &raw_streams,
-                    content.media_type,
-                    title_meta.as_ref(),
-                    &cfg,
-                    None,
-                );
-                let has_4k = ranked
-                    .iter()
-                    .any(|(s, _)| !s.is_fallback && s.resolution == Resolution::Uhd2160);
-                if pending_4k > 0 && !has_4k {
+                if pending_4k > 0 && !has_http_or_cached_4k {
                     handoff_bg_4k = true;
                 } else {
                     set.abort_all();

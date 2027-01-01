@@ -170,7 +170,7 @@ impl CacheStore {
             pool.clear();
         }
         if let Ok(conn) = self.writer.lock() {
-            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize;");
+            let _ = conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);");
         }
     }
 
@@ -921,6 +921,8 @@ mod tests {
         let old_epoch = mk_bundle(BundleQualityTier::Uhd2160Premium, true, 1, 1000);
         assert!(!cache.put_streams_monotonic(old_epoch, 2));
 
+        // Let background spawn_blocking write settle before checkpointing WAL.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         cache.shutdown_checkpoint();
         assert!(!db.with_extension("db-wal").exists() || std::fs::metadata(db.with_extension("db-wal")).map(|m| m.len()).unwrap_or(0) == 0);
     }

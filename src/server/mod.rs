@@ -14,10 +14,20 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
+use bytes::Bytes;
 use dashmap::DashMap;
 use std::sync::Arc;
 use std::time::Instant;
 use tower_http::cors::{Any, CorsLayer};
+
+#[derive(Clone)]
+pub struct PrebuiltStreamResponse {
+    pub body: Bytes,
+    pub cache_control: HeaderValue,
+    pub bundle_updated_at_ms: u64,
+    pub config_epoch: u64,
+    pub expires_at: u64,
+}
 
 pub struct AppState {
     pub engine: Arc<VeloceEngine>,
@@ -25,6 +35,7 @@ pub struct AppState {
     pub proxy: ProxyManager,
     pub csrf_token: String,
     pub test_upstream_hits: DashMap<String, Vec<Instant>>,
+    pub prebuilt_streams: DashMap<String, PrebuiltStreamResponse>,
 }
 
 impl AppState {
@@ -35,6 +46,7 @@ impl AppState {
             proxy,
             csrf_token: generate_secret_hex(),
             test_upstream_hits: DashMap::new(),
+            prebuilt_streams: DashMap::new(),
         }
     }
 }

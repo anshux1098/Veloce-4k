@@ -270,26 +270,20 @@ impl VeloceEngine {
         content: &ContentId,
         cfg: Arc<RuntimeConfig>,
     ) -> CachedStreamBundle {
-        let title_meta = resolve_title_meta(
-            &self.api_client,
-            &self.cache,
-            &cfg.file.providers.cinemeta_base_url,
-            content,
-        )
-        .await;
-
-        let mut providers: Vec<Arc<dyn StreamProvider>> = Vec::new();
+        let mut meta_providers: Vec<Arc<dyn StreamProvider>> = Vec::new();
         if cfg.file.providers.enable_4khdhub {
-            providers.push(Arc::clone(&self.fourkhdhub) as Arc<dyn StreamProvider>);
+            meta_providers.push(Arc::clone(&self.fourkhdhub) as Arc<dyn StreamProvider>);
         }
         if cfg.file.providers.enable_vidrock {
-            providers.push(Arc::clone(&self.vidrock) as Arc<dyn StreamProvider>);
+            meta_providers.push(Arc::clone(&self.vidrock) as Arc<dyn StreamProvider>);
         }
+
+        let mut immediate_providers: Vec<Arc<dyn StreamProvider>> = Vec::new();
         let allow_local =
             cfg.allow_insecure_test_upstream || cfg.file.providers.allow_local_upstreams;
         for entry in &cfg.file.providers.upstream_addons {
             if entry.enabled {
-                providers.push(Arc::new(UpstreamAddonProvider::new(
+                immediate_providers.push(Arc::new(UpstreamAddonProvider::new(
                     self.api_client.clone(),
                     entry,
                     cfg.file.providers.upstream_timeout_ms,
@@ -298,10 +292,20 @@ impl VeloceEngine {
             }
         }
 
+        // Resolve Cinemeta concurrently with UPSTREAM_ADDON_URLS instead of blocking Torrentio!
+        let meta_client = self.api_client.clone();
+        let meta_cache = Arc::clone(&self.cache);
+        let cinemeta_base = cfg.file.providers.cinemeta_base_url.clone();
+        let meta_content = content.clone();
+        let meta_fut = Box::pin(async move {
+            resolve_title_meta(&meta_client, &meta_cache, &cinemeta_base, &meta_content).await
+        });
+
         run_quality_aware_fanout(
-            providers,
+            immediate_providers,
+            meta_providers,
+            meta_fut,
             content.clone(),
-            title_meta,
             cfg,
             Arc::clone(&self.cache),
             Arc::clone(&self.metrics),
