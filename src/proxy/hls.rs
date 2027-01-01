@@ -15,7 +15,8 @@ pub async fn fetch_and_rewrite_playlist(
     target: &RegisteredTarget,
     public_base: &str,
 ) -> Result<String> {
-    let cache_key = format!("hls:{}", target.id);
+    let base_norm = public_base.trim_end_matches('/');
+    let cache_key = format!("hls:{}|{base_norm}", target.id);
     if let Some(cached) = proxy.cache.get_hls_manifest(&cache_key) {
         return Ok(cached);
     }

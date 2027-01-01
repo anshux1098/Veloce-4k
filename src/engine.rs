@@ -316,4 +316,8 @@ impl VeloceEngine {
     pub fn health_providers(&self) -> Vec<ProviderHealth> {
         self.metrics.snapshot()
     }
+
+    pub fn fourkhdhub_active_origin(&self) -> Option<String> {
+        self.fourkhdhub.pool.ranked_hosts().into_iter().next()
+    }
 }

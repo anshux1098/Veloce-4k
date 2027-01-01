@@ -548,12 +548,70 @@ fn dedup_streams(list: Vec<(StreamCandidate, i32)>) -> Vec<(StreamCandidate, i32
     out
 }
 
+/// Reserve slots for HTTP/HLS streams so high-count P2P addons never bury direct playback options.
+/// Takes up to `overall_limit` top-ranked streams, then adds up to `http_reserve` additional HTTP/HLS
+/// streams from the remaining ranked list (preserving overall rank order within each group).
+pub fn select_with_http_reserve(
+    ranked: Vec<(StreamCandidate, i32)>,
+    overall_limit: usize,
+    http_reserve: usize,
+) -> Vec<(StreamCandidate, i32)> {
+    let mut selected = Vec::with_capacity(overall_limit + http_reserve);
+    let mut http_selected = 0usize;
+    let mut overflow_http = Vec::new();
+
+    for (idx, item) in ranked.into_iter().enumerate() {
+        let is_http = matches!(item.0.source, MediaSource::Http { .. });
+        if idx < overall_limit {
+            if is_http {
+                http_selected += 1;
+            }
+            selected.push(item);
+        } else if is_http && http_selected + overflow_http.len() < http_reserve {
+            overflow_http.push(item);
+        }
+    }
+    selected.extend(overflow_http);
+    selected
+}
+
 fn normalize_url_for_dedup(raw: &str) -> String {
     let Ok(u) = url::Url::parse(raw) else {
         return raw.to_string();
     };
     let host = u.host_str().unwrap_or("").to_ascii_lowercase();
-    format!("{}://{host}{}", u.scheme(), u.path())
+    let mut kept_params: Vec<(String, String)> = u
+        .query_pairs()
+        .filter(|(k, _)| {
+            let low = k.to_ascii_lowercase();
+            !matches!(
+                low.as_str(),
+                "token"
+                    | "sig"
+                    | "signature"
+                    | "exp"
+                    | "expires"
+                    | "md5"
+                    | "st"
+                    | "e"
+                    | "h"
+                    | "policy"
+                    | "key-pair-id"
+            )
+        })
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    kept_params.sort();
+    if kept_params.is_empty() {
+        format!("{}://{host}{}", u.scheme(), u.path())
+    } else {
+        let query = kept_params
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        format!("{}://{host}{}?{query}", u.scheme(), u.path())
+    }
 }
 
 fn normalize_release_stem(name: &str) -> String {
@@ -727,5 +785,53 @@ mod tests {
     fn binge_group_excludes_episode_numbers() {
         let s = mk_http(Resolution::Uhd2160, SourceTier::BluRay, 18, "Show.S01E01", HdrFlags::default());
         assert_eq!(build_binge_group(&s), "veloce-4k|4kh|4K|BluRay");
+    }
+
+    #[test]
+    fn dedup_preserves_identity_query_params_and_strips_signatures() {
+        let a = normalize_url_for_dedup("https://cdn.example/play.php?id=1&token=aaa&exp=100");
+        let b = normalize_url_for_dedup("https://cdn.example/play.php?id=1&token=bbb&exp=200");
+        let c = normalize_url_for_dedup("https://cdn.example/play.php?id=2&token=aaa&exp=100");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn http_reserve_keeps_http_streams_behind_p2p() {
+        let mut items = Vec::new();
+        for i in 0..45 {
+            items.push((
+                StreamCandidate {
+                    provider_id: "t".to_string(),
+                    provider_label: "Torrentio".to_string(),
+                    source: MediaSource::Torrent {
+                        info_hash: format!("{i:040x}"),
+                        file_idx: Some(0),
+                        sources: vec![],
+                        seeders: Some(100),
+                    },
+                    resolution: Resolution::Uhd2160,
+                    source_tier: SourceTier::Remux,
+                    hdr: HdrFlags::default(),
+                    video_codec: VideoCodec::Hevc,
+                    audio_codec: AudioCodec::TrueHd,
+                    audio_channels: None,
+                    audio_languages: vec!["English".to_string()],
+                    is_dual_audio: false,
+                    container: Container::Mkv,
+                    file_size_bytes: None,
+                    filename: None,
+                    release_group: None,
+                    debrid_cached: false,
+                    cdn_rank: 50,
+                    is_fallback: false,
+                },
+                10_000 - i,
+            ));
+        }
+        items.push((mk_http(Resolution::Fhd1080, SourceTier::WebDl, 4, "Movie.1080p", HdrFlags::default()), 5000));
+        let picked = select_with_http_reserve(items, 40, 15);
+        assert_eq!(picked.len(), 41);
+        assert!(matches!(picked.last().unwrap().0.source, MediaSource::Http { .. }));
     }
 }

@@ -566,6 +566,23 @@ pub struct StremioStream {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct VeloceStreamMeta {
+    pub provider_id: String,
+    pub resolution: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hdr: Option<String>,
+    pub source_tier: String,
+    pub video_codec: String,
+    pub audio_codec: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seeders: Option<u32>,
+    pub score: i32,
+    pub is_complete: bool,
+    pub is_fallback: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StremioBehaviorHints {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binge_group: Option<String>,
@@ -577,6 +594,8 @@ pub struct StremioBehaviorHints {
     pub not_web_ready: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_headers: Option<StremioProxyHeaders>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub veloce: Option<VeloceStreamMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
