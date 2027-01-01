@@ -270,6 +270,22 @@ async fn configure_guards_block_rebinding_csrf_and_preserve_masked_keys() {
         .unwrap();
     assert_eq!(r_rebind.status(), StatusCode::FORBIDDEN);
 
+    // Missing CSRF rejected EVEN for malformed JSON (middleware runs before Json extractor)
+    let r_csrf_bad = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/config")
+                .header(header::HOST, "127.0.0.1:7000")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{not-valid-json"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_csrf_bad.status(), StatusCode::FORBIDDEN);
+
     // Missing CSRF rejected
     let r_csrf = app
         .clone()
