@@ -47,6 +47,7 @@ pub struct QueryContext<'a> {
     pub title_meta: Option<&'a TitleMeta>,
     pub allow_torrents: bool,
     pub direct_link_mode: bool,
+    pub tmdb_api_key: Option<&'a str>,
 }
 
 /// Zero-macro async provider trait.
@@ -106,6 +107,7 @@ pub async fn run_quality_aware_fanout(
         let m = title_meta.clone();
         let allow_torrents = cfg.file.proxy.allow_torrent_streams;
         let direct_link_mode = cfg.file.proxy.direct_link_mode;
+        let tmdb_key = cfg.file.providers.tmdb_api_key.clone();
         set.spawn(async move {
             let t0 = Instant::now();
             let ctx = QueryContext {
@@ -113,6 +115,7 @@ pub async fn run_quality_aware_fanout(
                 title_meta: m.as_ref(),
                 allow_torrents,
                 direct_link_mode,
+                tmdb_api_key: tmdb_key.as_deref(),
             };
             let res = tokio::time::timeout(caps.default_timeout, provider.fetch(&ctx))
                 .await
@@ -173,14 +176,23 @@ pub async fn run_quality_aware_fanout(
                     &cfg,
                     None,
                 );
-                let has_4k = ranked
+                let has_http_or_cached_4k = ranked.iter().any(|(s, _)| {
+                    !s.is_fallback
+                        && s.resolution == Resolution::Uhd2160
+                        && (matches!(s.source, crate::model::MediaSource::Http { .. })
+                            || s.debrid_cached)
+                });
+                let has_any_4k = ranked
                     .iter()
                     .any(|(s, _)| !s.is_fallback && s.resolution == Resolution::Uhd2160);
                 let has_1080 = ranked
                     .iter()
                     .any(|(s, _)| !s.is_fallback && s.resolution >= Resolution::Fhd1080);
 
-                if has_4k {
+                // Only arm the fast 500ms early-exit grace once a direct HTTP or Debrid-cached 4K arrives;
+                // if only P2P infoHash 4K arrived, keep waiting (up to fourk_wait_ms) so built-in HTTP
+                // providers (4KHDHub, VidRock) aren't aborted before they can respond.
+                if has_http_or_cached_4k {
                     if pending_4k == 0 {
                         set.abort_all();
                         break;
@@ -190,7 +202,7 @@ pub async fn run_quality_aware_fanout(
                         wait_4k_sleep = None;
                         grace_4k_sleep = Some(Box::pin(tokio::time::sleep(t_4k_grace)));
                     }
-                } else if has_1080 {
+                } else if has_1080 || has_any_4k {
                     if pending_4k == 0 {
                         set.abort_all();
                         break;

@@ -198,7 +198,18 @@ impl VeloceEngine {
         }
         let allow_local =
             cfg.allow_insecure_test_upstream || cfg.file.providers.allow_local_upstreams;
-        let items = fetch_aggregated_subtitles(&self.api_client, content, extra, bases, allow_local).await;
+        let mut items =
+            fetch_aggregated_subtitles(&self.api_client, content, extra, bases, allow_local).await;
+        // Merge any subtitles already attached to the cached stream bundle.
+        if let Some(bundle) = self.cache.get_stream_snapshot(&key) {
+            let mut seen: std::collections::HashSet<String> =
+                items.iter().map(|s| s.url.clone()).collect();
+            for sub in &bundle.subtitles {
+                if seen.insert(sub.url.clone()) {
+                    items.push(sub.clone());
+                }
+            }
+        }
         if extra.is_none() && !items.is_empty() {
             self.cache.put_subtitles(&key, items.clone(), SUBTITLE_TTL_SECS);
         }
