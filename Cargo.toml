@@ -9,6 +9,11 @@ description = "Fast, desktop-first 4K Stremio/Nuvio addon with zero-account sour
 default = ["server"]
 server = ["dep:axum", "dep:tower-http"]
 
+[[bin]]
+name = "veloce-4k"
+path = "src/main.rs"
+required-features = ["server"]
+
 [dependencies]
 anyhow = "1.0"
 arc-swap = "1.7"

@@ -1,4 +1,4 @@
-use crate::model::{BundleQualityTier, CachedStreamBundle, RegisteredTarget, SubtitleItem, TitleMeta};
+use crate::model::{CachedStreamBundle, RegisteredTarget, SubtitleItem, TitleMeta};
 use crate::net::security::now_unix_secs;
 use anyhow::Result;
 use dashmap::DashMap;
@@ -843,6 +843,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::BundleQualityTier;
 
     fn mk_bundle(tier: BundleQualityTier, complete: bool, epoch: u64, ts: u64) -> CachedStreamBundle {
         CachedStreamBundle {
