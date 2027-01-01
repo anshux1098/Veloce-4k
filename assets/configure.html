@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>veloce-4k — Configure</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0e14;
+      --card: #131823;
+      --border: #232c3e;
+      --text: #e6edf7;
+      --muted: #8c9bb5;
+      --accent: #4f8cff;
+      --accent-hover: #6aa0ff;
+      --ok: #2ecc71;
+      --warn: #f5a623;
+      --err: #ff5c6c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      padding: 24px 16px 64px;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.02em; }
+    .badge {
+      font-size: 0.78rem; padding: 3px 9px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--muted); background: #0f141e;
+    }
+    .badge.warn { color: var(--warn); border-color: #5c4416; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px 20px; margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1rem; color: #c7d5ec; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0; }
+    .row + .row { border-top: 1px solid #1b2231; }
+    .row label { font-size: 0.94rem; }
+    .hint { display: block; font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    input[type="text"], input[type="number"], input[type="password"], select {
+      background: #0d111a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 0.9rem; width: 220px;
+    }
+    input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+    .btn {
+      background: var(--accent); color: #fff; border: none; border-radius: 8px;
+      padding: 10px 16px; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+      text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn.secondary { background: #1c2435; border: 1px solid var(--border); color: var(--text); }
+    .btn.secondary:hover { background: #263047; }
+    .btn.danger { background: #361820; border: 1px solid #6b2634; color: #ff8c97; padding: 6px 10px; font-size: 0.8rem; }
+    .btn.small { padding: 6px 10px; font-size: 0.82rem; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+    .url-box {
+      display: flex; gap: 8px; align-items: center; margin-top: 8px;
+      background: #0d111a; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+    }
+    .url-box code { flex: 1; font-size: 0.82rem; word-break: break-all; color: #9fc0ff; }
+    .upstream-item {
+      display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+      background: #0f141e; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px;
+    }
+    .upstream-item .meta { flex: 1; min-width: 0; }
+    .upstream-item .meta strong { font-size: 0.9rem; display: block; }
+    .upstream-item .meta small { color: var(--muted); font-size: 0.78rem; word-break: break-all; }
+    .add-row { display: flex; gap: 8px; margin-top: 10px; }
+    .add-row input { flex: 1; width: auto; }
+    #status { margin-top: 12px; font-size: 0.88rem; min-height: 1.2em; }
+    .ok { color: var(--ok); }
+    .err { color: var(--err); }
+    .warn { color: var(--warn); }
+    .env-note { font-size: 0.8rem; color: var(--warn); margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>veloce-4k</h1>
+      <span id="authBadge" class="badge">Loading…</span>
+    </header>
+
+    <div class="card">
+      <h2>Install in Stremio Desktop / nuvio-rs</h2>
+      <div class="url-box">
+        <code id="manifestUrl">—</code>
+        <button class="btn secondary small" type="button" id="copyBtn">Copy</button>
+      </div>
+      <div class="actions">
+        <a id="installLink" class="btn" href="#">Install in Stremio</a>
+        <button class="btn secondary" type="button" id="saveBtn">Save Settings</button>
+      </div>
+      <div id="status"></div>
+      <div id="envWarning" class="env-note" style="display:none"></div>
+    </div>
+
+    <div class="card">
+      <h2>Upstream Addon URLs (Torrentio, Comet, MediaFusion, StremThru…)</h2>
+      <span class="hint" style="margin-bottom:10px">
+        Paste any Stremio addon URL (<code>/manifest.json</code> or base URL). Existing URLs are masked so embedded Debrid keys stay private and are never overwritten when you save other toggles.
+      </span>
+      <div id="upstreamList"></div>
+      <div class="add-row">
+        <input id="newUpstreamUrl" type="text" placeholder="https://torrentio.strem.fun/.../manifest.json" />
+        <button class="btn secondary" type="button" id="testUpstreamBtn">Test</button>
+        <button class="btn" type="button" id="addUpstreamBtn">Add</button>
+      </div>
+      <div id="testResult" class="hint" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Quality, Speed & Audio</h2>
+      <div class="row">
+        <label for="strictQuality">Strict High Quality Only<span class="hint">Drop SD/480p, CAM/TS, and fake low-bitrate encodes. Shows labeled fallback only if zero 1080p+/4K exist.</span></label>
+        <input id="strictQuality" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="fourkWaitMs">4K Wait Window (ms)<span class="hint">Wait this long for 4K providers before returning 1080p + running background 4K upgrade.</span></label>
+        <input id="fourkWaitMs" type="number" min="500" max="10000" step="250" />
+      </div>
+      <div class="row">
+        <label for="englishFirst">English-First Audio<span class="hint">Keep English, Original & Dual-Audio; drop pure dubs matching blocklist.</span></label>
+        <input id="englishFirst" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="enable4kh">Built-in 4KHDHub<span class="hint">Zero-account 4K/1080p BluRay & WEB-DL MKV source.</span></label>
+        <input id="enable4kh" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="enableVidrock">Built-in VidRock<span class="hint">Fast zero-account 1080p HLS fallback.</span></label>
+        <input id="enableVidrock" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="enableSubs">OpenSubtitles v3<span class="hint">Zero-account English-first subtitles endpoint.</span></label>
+        <input id="enableSubs" type="checkbox" />
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Playback Proxy & Network</h2>
+      <div class="row">
+        <label for="allowTorrents">Allow P2P Torrent Links (<code>infoHash</code>)<span class="hint">Passes Torrentio P2P links straight to Stremio Desktop / nuvio-rs (bypasses proxy).</span></label>
+        <input id="allowTorrents" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="directLink">Direct Link Mode<span class="hint">Skip local buffering proxy and emit direct CDN URLs only.</span></label>
+        <input id="directLink" type="checkbox" />
+      </div>
+      <div class="row">
+        <label for="ringBufferMb">Ring Buffer RAM Cap (MB)<span class="hint">Global cap across all streams (64 = low-RAM laptop, 128 = desktop default, 192–256 = large 4K Remux).</span></label>
+        <input id="ringBufferMb" type="number" min="32" max="512" step="32" />
+      </div>
+      <div class="row">
+        <label for="bindAddr">Bind Address<span class="hint">Switching to <code>0.0.0.0</code> auto-generates a 64-char SECRET_KEY (restart required).</span></label>
+        <select id="bindAddr">
+          <option value="127.0.0.1">127.0.0.1 (Localhost only)</option>
+          <option value="0.0.0.0">0.0.0.0 (LAN + SECRET_KEY)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="tmdbKey">Optional TMDB v3 API Key<span class="hint">Leave blank to keep existing key unchanged (unlocks VidRock TMDB lookup).</span></label>
+        <input id="tmdbKey" type="password" placeholder="optional" />
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CSRF = "__VELOCE_CSRF_TOKEN__";
+    let upstreams = [];
+
+    const $ = (id) => document.getElementById(id);
+
+    function setStatus(msg, cls = "") {
+      const el = $("status");
+      el.textContent = msg;
+      el.className = cls;
+    }
+
+    function renderUpstreams() {
+      const list = $("upstreamList");
+      list.innerHTML = "";
+      if (!upstreams.length) {
+        list.innerHTML = '<div class="hint" style="padding:6px 0">No external upstream addons configured yet.</div>';
+        return;
+      }
+      upstreams.forEach((u, idx) => {
+        const div = document.createElement("div");
+        div.className = "upstream-item";
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = u.enabled;
+        cb.onchange = () => { u.enabled = cb.checked; };
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        const title = document.createElement("strong");
+        title.textContent = u.label || "Upstream";
+        const sub = document.createElement("small");
+        sub.textContent = u.unchanged ? u.maskedUrl : u.rawUrl;
+        meta.appendChild(title);
+        meta.appendChild(sub);
+
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "btn danger";
+        rm.textContent = "Remove";
+        rm.onclick = () => { upstreams.splice(idx, 1); renderUpstreams(); };
+
+        div.appendChild(cb);
+        div.appendChild(meta);
+        div.appendChild(rm);
+        list.appendChild(div);
+      });
+    }
+
+    async function loadConfig() {
+      const res = await fetch("api/config");
+      const data = await res.json();
+      $("manifestUrl").textContent = data.manifestUrl;
+      $("installLink").href = data.stremioDeepLink;
+      $("authBadge").textContent = data.authMode === "local_open" ? "Localhost Open Mode" : "SECRET_KEY Protected";
+      $("strictQuality").checked = data.resolution.strictQualityOnly;
+      $("fourkWaitMs").value = data.resolution.fourkWaitMs;
+      $("englishFirst").checked = data.resolution.englishFirst;
+      $("enable4kh").checked = data.providers.enable4khdhub;
+      $("enableVidrock").checked = data.providers.enableVidrock;
+      $("enableSubs").checked = data.providers.enableOpensubtitles;
+      $("allowTorrents").checked = data.proxy.allowTorrentStreams;
+      $("directLink").checked = data.proxy.directLinkMode;
+      $("ringBufferMb").value = data.proxy.ringBufferMb;
+      $("bindAddr").value = data.server.bindAddr;
+      upstreams = (data.providers.upstreamAddons || []).map((u) => ({
+        id: u.id,
+        label: u.label,
+        maskedUrl: u.maskedUrl,
+        enabled: u.enabled,
+        unchanged: true,
+      }));
+      renderUpstreams();
+
+      if (data.overriddenByEnv && data.overriddenByEnv.length) {
+        const w = $("envWarning");
+        w.style.display = "block";
+        w.textContent = "Pinned by environment/.env (UI edits won't override): " + data.overriddenByEnv.join(", ");
+      }
+    }
+
+    $("addUpstreamBtn").onclick = () => {
+      const val = $("newUpstreamUrl").value.trim();
+      if (!val) return;
+      upstreams.push({ label: "New Upstream", rawUrl: val, enabled: true, unchanged: false });
+      $("newUpstreamUrl").value = "";
+      $("testResult").textContent = "";
+      renderUpstreams();
+    };
+
+    $("testUpstreamBtn").onclick = async () => {
+      const val = $("newUpstreamUrl").value.trim();
+      if (!val) return;
+      $("testResult").textContent = "Testing…";
+      const res = await fetch("api/test-upstream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Veloce-Csrf": CSRF },
+        body: JSON.stringify({ url: val }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        $("testResult").textContent = `✓ Connected: ${data.addonName} (resources: ${(data.resources || []).join(", ")})`;
+        $("testResult").className = "hint ok";
+      } else {
+        $("testResult").textContent = `✗ Failed (${data.errorCode})`;
+        $("testResult").className = "hint err";
+      }
+    };
+
+    $("copyBtn").onclick = async () => {
+      await navigator.clipboard.writeText($("manifestUrl").textContent);
+      setStatus("Copied manifest URL to clipboard.", "ok");
+    };
+
+    $("saveBtn").onclick = async () => {
+      setStatus("Saving…");
+      const payload = {
+        bindAddr: $("bindAddr").value,
+        directLinkMode: $("directLink").checked,
+        allowTorrentStreams: $("allowTorrents").checked,
+        ringBufferMb: Number($("ringBufferMb").value),
+        fourkWaitMs: Number($("fourkWaitMs").value),
+        strictQualityOnly: $("strictQuality").checked,
+        englishFirst: $("englishFirst").checked,
+        enable4khdhub: $("enable4kh").checked,
+        enableVidrock: $("enableVidrock").checked,
+        enableOpensubtitles: $("enableSubs").checked,
+        upstreamAddons: upstreams.map((u) =>
+          u.unchanged
+            ? { id: u.id, unchanged: true, enabled: u.enabled }
+            : { rawUrl: u.rawUrl, unchanged: false, enabled: u.enabled }
+        ),
+      };
+      const tmdb = $("tmdbKey").value.trim();
+      if (tmdb) payload.tmdbApiKey = tmdb;
+
+      const res = await fetch("api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Veloce-Csrf": CSRF },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.saved) {
+        $("manifestUrl").textContent = data.manifestUrl;
+        $("installLink").href = data.stremioDeepLink;
+        let msg = "Saved! Live settings applied immediately.";
+        if (data.newSecretGenerated) msg += " Generated new SECRET_KEY — restart required.";
+        else if (data.restartRequired) msg += " Restart veloce-4k to apply bind/port change.";
+        setStatus(msg, data.restartRequired ? "warn" : "ok");
+        await loadConfig();
+      } else {
+        setStatus("Error: " + (data.error || "failed to save"), "err");
+      }
+    };
+
+    loadConfig().catch((e) => setStatus("Failed to load config: " + e, "err"));
+  </script>
+</body>
+</html>
