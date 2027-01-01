@@ -105,7 +105,10 @@ async fn handle_stream(
 
     let cfg = state.engine.active_config();
     let meta = state.cache.get_imdb_meta(&content.imdb_id, 30 * 86400);
-    let ranked = filter_dedup_and_rank(&bundle.streams, content.media_type, meta.as_ref(), &cfg, prefs);
+    let mut ranked = filter_dedup_and_rank(&bundle.streams, content.media_type, meta.as_ref(), &cfg, prefs);
+    // Keep top 50 ranked, deduplicated streams so Stremio/nuvio-rs UI stays snappy.
+    const MAX_RETURNED_STREAMS: usize = 50;
+    ranked.truncate(MAX_RETURNED_STREAMS);
     let direct_mode = prefs
         .and_then(|p| p.direct_link_mode)
         .unwrap_or(cfg.file.proxy.direct_link_mode);
@@ -114,6 +117,7 @@ async fn handle_stream(
 
     let has_fallback = ranked.iter().any(|(s, _)| s.is_fallback);
     let mut out_streams = Vec::with_capacity(ranked.len());
+    let mut persist_targets = Vec::new();
 
     for (cand, _) in ranked {
         let (name, description) = format_stream_card(&cand, direct_mode);
@@ -178,7 +182,11 @@ async fn handle_stream(
                         episode: content.episode,
                         expires_at: now_unix_secs().saturating_add(ttl),
                     };
-                    state.cache.register_target(target, *is_hls);
+                    if *is_hls {
+                        state.cache.register_target(target, true);
+                    } else {
+                        persist_targets.push(target);
+                    }
                     let kind = if *is_hls {
                         TokenKind::HlsAsset
                     } else {
@@ -206,6 +214,10 @@ async fn handle_stream(
                 });
             }
         }
+    }
+
+    if !persist_targets.is_empty() {
+        state.cache.register_targets_batch(persist_targets);
     }
 
     // Emit `no-store` while bg 4K upgrade is pending, empty, or fallback so Stremio never hides the 4K upgrade.
