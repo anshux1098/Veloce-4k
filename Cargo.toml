@@ -1,6 +1,6 @@
 [package]
 name = "veloce-4k"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Fast, desktop-first 4K Stremio/Nuvio addon with zero-account sources, pluggable UPSTREAM_ADDON_URLS (HTTP + infoHash), bounded-RAM parallel Range proxy, and /configure UI"

@@ -2,6 +2,21 @@
 
 All notable changes to **veloce-4k** are documented here.
 
+## [0.2.0] - 2027-01-01
+
+### Added (Companion API v1 — 100% Stremio-Compatible)
+- **Reserved HTTP/HLS stream slots:** `select_with_http_reserve(40, 15)` guarantees up to 15 direct HTTP/HLS streams are included alongside the top 40 overall so high-count P2P addons never bury `4KHDHub` / `VidRock`.
+- **Per-client direct mode (`X-Veloce-Client: nuvio-rs`):** Sends raw upstream URLs + full `behaviorHints.proxyHeaders.request` (`Referer`, `Origin`, `User-Agent`, `Cookie`, extra) to `nuvio-rs` with `Vary: X-Veloce-Client` and separate prebuilt cache keys, while standard Stremio/Nuvio clients continue using the 128 MB proxy.
+- **Additive `behaviorHints.veloce` metadata:** Exposes structured `providerId`, `resolution`, `hdr`, `sourceTier`, `videoCodec`, `audioCodec`, `seeders`, `score`, `isComplete`, and `isFallback` for zero-regex companion UIs.
+- **Capabilities in `GET /health`:** Adds `companionApiVersion: 1`, `perClientDirectMode: true`, `prewarmEndpoint: true`, and `fourkhdhubActiveOrigin`.
+- **`POST /prewarm/{type}/{id}`** (returns `202 Accepted`) for warming stream caches when opening a movie/series detail page.
+- **Dual-stack localhost bind:** Listens on both `127.0.0.1:<port>` and `[::1]:<port>` when bound to loopback (gracefully falls back to IPv4 if IPv6 is unavailable).
+
+### Fixed
+- Gated `spawn_next_episode_prewarm` strictly on `Method::GET` in `/play/{token}` (no longer triggered by `Method::HEAD` probes).
+- Keyed HLS manifest RAM cache by `hls:{target.id}|{public_base}` so `127.0.0.1` and LAN clients never receive each other's rewritten playlist URLs.
+- Updated `normalize_url_for_dedup` to strip only volatile signing query params (`token`, `sig`, `exp`, `expires`, `md5`, etc.) while preserving identity params like `id=...`.
+
 ## [0.1.2] - 2027-01-01
 
 ### Performance & Polish
