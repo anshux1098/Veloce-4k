@@ -2,6 +2,18 @@
 
 All notable changes to **veloce-4k** are documented here.
 
+## [0.2.1] - 2027-01-02
+
+### Fixed & Improved
+- **Singleflight progressive Range chunks (`StreamSession`):** Deduplicates concurrent foreground + lookahead chunk fetches via `inflight_chunks` (`InflightChunk` + `Notify::enable`) and delivers incoming byte packets immediately instead of waiting for full `4 MiB` chunks. Foreground reads no longer abort on `seek_epoch` bumps.
+- **1-RTT session open + background tail pin:** Collapsed Range probe and MKV `head_pin` into a single `probe_and_fetch_head` request and moved `tail_pin` to a background task via `Weak<StreamSession>` so byte-0 startup takes 1 RTT instead of 3.
+- **Pinned boundary overlap slicing:** Reads crossing the `head_pin` / `tail_pin` boundary now return the overlapping RAM prefix instead of re-fetching chunk `0`.
+- **Retry-once `403`/`413` chunk step-down:** Steps chunk size down and retries once before treating a mid-stream `403` as an expired signed URL and evicting cache targets.
+- **Strict global RAM cap:** Replaced `force_add` overshoot with cross-session peer eviction (`evict_from_peers`) and `budget_skips` tracking.
+- **Per-client `/c/{cfg}` proxy override & hot-reloadable HLS limit:** Removed global `direct_link_mode` `403` gate on valid HMAC-signed `/play` and `/hls` tokens, swapped `hls_sem` to `ArcSwap<Semaphore>`, and added `proxyMetrics` to `GET /health`.
+- **Extra route & cleanup:** Mounted `/c/{cfg}/subtitles/{media_type}/{id}/{extra}`, moved non-ephemeral `register_target` DB writes to `spawn_blocking`, removed unused `Resolution::pixels`, introduced `RangeParseError`, and fixed clippy warnings (`let_underscore_future`, `nonminimal_bool`, test lints).
+- **Tests:** Added regression tests for singleflight chunk dedup, `403` step-down retry without eviction, and `head_pin` boundary overlap (**31 / 31** passing).
+
 ## [0.2.0] - 2027-01-01
 
 ### Added (Companion API v1 — 100% Stremio-Compatible)
