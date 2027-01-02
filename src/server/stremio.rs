@@ -380,6 +380,15 @@ pub async fn get_subtitles_cfg(
     handle_subtitles(state, headers, &media_type, &id, None).await
 }
 
+pub async fn get_subtitles_cfg_extra(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((_cfg, media_type, id, extra)): Path<(String, String, String, String)>,
+) -> Response {
+    let clean_extra = extra.strip_suffix(".json").unwrap_or(&extra);
+    handle_subtitles(state, headers, &media_type, &id, Some(clean_extra)).await
+}
+
 async fn handle_subtitles(
     state: Arc<AppState>,
     headers: HeaderMap,

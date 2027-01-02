@@ -246,8 +246,10 @@ async fn singleflight_coalesces_20_concurrent_requests() {
 async fn configure_guards_block_rebinding_csrf_and_preserve_masked_keys() {
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.toml");
-    let mut cfg = RuntimeConfig::default();
-    cfg.config_path = cfg_path;
+    let mut cfg = RuntimeConfig {
+        config_path: cfg_path,
+        ..Default::default()
+    };
     cfg.file.providers.upstream_addons = vec![make_upstream_entry(
         "https://torrentio.strem.fun/realdebrid=TOPSECRETKEY/manifest.json",
         true,
@@ -382,6 +384,7 @@ async fn companion_api_per_client_direct_veloce_hints_prewarm_and_health() {
     assert_eq!(hjson["perClientDirectMode"], true);
     assert_eq!(hjson["prewarmEndpoint"], true);
     assert!(hjson["fourkhdhubActiveOrigin"].is_string());
+    assert!(hjson["proxyMetrics"].is_object());
 
     // 2. Standard client receives /play/ proxy URL + Vary: X-Veloce-Client + behaviorHints.veloce
     let r_std = app

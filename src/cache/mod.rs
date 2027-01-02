@@ -322,7 +322,7 @@ impl CacheStore {
             let key_c = db_key.clone();
             let b = Arc::clone(&arc_new);
             let now_i64 = now as i64;
-            let _ = tokio::task::spawn_blocking(move || {
+            drop(tokio::task::spawn_blocking(move || {
                 let Ok(json) = serde_json::to_string(&*b) else {
                     return;
                 };
@@ -358,7 +358,7 @@ impl CacheStore {
                         ],
                     );
                 }
-            });
+            }));
         }
         accepted
     }
@@ -398,14 +398,14 @@ impl CacheStore {
         );
         let writer = Arc::clone(&self.writer);
         let reason_s = reason.to_string();
-        let _ = tokio::task::spawn_blocking(move || {
+        drop(tokio::task::spawn_blocking(move || {
             if let Ok(conn) = writer.lock() {
                 let _ = conn.execute(
                     "INSERT OR REPLACE INTO negative_cache(cache_key, reason, expires_at) VALUES(?1, ?2, ?3)",
                     params![nkey, reason_s, exp as i64],
                 );
             }
-        });
+        }));
     }
 
     // --- IMDB Metadata ---
@@ -562,14 +562,14 @@ impl CacheStore {
         self.insert_bounded(&self.sub_ram, MAX_RAM_SUBS, key.clone(), Arc::new(items.clone()), exp);
         if let Ok(json) = serde_json::to_string(&items) {
             let writer = Arc::clone(&self.writer);
-            let _ = tokio::task::spawn_blocking(move || {
+            drop(tokio::task::spawn_blocking(move || {
                 if let Ok(conn) = writer.lock() {
                     let _ = conn.execute(
                         "INSERT OR REPLACE INTO subtitle_cache(cache_key, payload_json, expires_at) VALUES(?1, ?2, ?3)",
                         params![key, json, exp as i64],
                     );
                 }
-            });
+            }));
         }
     }
 
@@ -587,12 +587,15 @@ impl CacheStore {
         );
         if !ephemeral_ram_only {
             if let Ok(json) = serde_json::to_string(&target) {
-                if let Ok(conn) = self.writer.lock() {
-                    let _ = conn.execute(
-                        "INSERT OR REPLACE INTO registered_targets(id, payload_json, expires_at) VALUES(?1, ?2, ?3)",
-                        params![id, json, exp as i64],
-                    );
-                }
+                let writer = Arc::clone(&self.writer);
+                drop(tokio::task::spawn_blocking(move || {
+                    if let Ok(conn) = writer.lock() {
+                        let _ = conn.execute(
+                            "INSERT OR REPLACE INTO registered_targets(id, payload_json, expires_at) VALUES(?1, ?2, ?3)",
+                            params![id, json, exp as i64],
+                        );
+                    }
+                }));
             }
         }
     }
@@ -617,7 +620,7 @@ impl CacheStore {
             to_persist.push((id, t, exp));
         }
         let writer = Arc::clone(&self.writer);
-        let _ = tokio::task::spawn_blocking(move || {
+        drop(tokio::task::spawn_blocking(move || {
             let Ok(mut conn) = writer.lock() else {
                 return;
             };
@@ -637,7 +640,7 @@ impl CacheStore {
                 }
             }
             let _ = tx.commit();
-        });
+        }));
     }
 
     pub fn get_target(&self, id: &str) -> Option<RegisteredTarget> {

@@ -251,10 +251,6 @@ impl Resolution {
         }
     }
 
-    pub fn pixels(&self) -> u32 {
-        *self as u32
-    }
-
     pub fn from_height(h: u32) -> Self {
         if h >= 2000 {
             Resolution::Uhd2160

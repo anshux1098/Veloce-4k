@@ -28,6 +28,7 @@ pub async fn get_health(State(state): State<Arc<AppState>>) -> impl IntoResponse
         "ringBufferMb": cfg.file.proxy.ring_buffer_mb,
         "activeProxySessions": state.proxy.active_sessions(),
         "allocatedBufferBytes": state.proxy.allocated_buffer_bytes(),
+        "proxyMetrics": state.proxy.metrics_snapshot(),
         "cache": state.cache.stats(),
         "providers": state.engine.health_providers(),
     }))
@@ -46,9 +47,6 @@ pub async fn play_proxy(
     headers: HeaderMap,
     Path(token): Path<String>,
 ) -> Response {
-    if state.engine.active_config().file.proxy.direct_link_mode {
-        return StatusCode::FORBIDDEN.into_response();
-    }
     let target_id = match verify_token_status(&state, TokenKind::Play, &token) {
         Ok(id) => id,
         Err(code) => return code.into_response(),
@@ -120,7 +118,7 @@ pub async fn play_proxy(
     let (start, end, is_partial) = match headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         Some(r) => match parse_http_range_header(r, session.total_size) {
             Ok((s, e)) => (s, e, true),
-            Err(()) => {
+            Err(_) => {
                 let mut resp = Response::new(Body::empty());
                 *resp.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
                 resp.headers_mut().insert(
@@ -145,7 +143,9 @@ pub async fn play_proxy(
             let slice_end = (cur + frame_size - 1).min(last);
             match sess.read_slice(cur, slice_end).await {
                 Ok(bytes) if !bytes.is_empty() => {
-                    let next = cur + bytes.len() as u64;
+                    let n = bytes.len() as u64;
+                    sess.metrics_add_served(n);
+                    let next = cur + n;
                     Some((Ok::<_, std::io::Error>(bytes), (sess, guard, next, last)))
                 }
                 Ok(_) => None,
@@ -183,9 +183,6 @@ pub async fn hls_proxy(
     headers: HeaderMap,
     Path(token): Path<String>,
 ) -> Response {
-    if state.engine.active_config().file.proxy.direct_link_mode {
-        return StatusCode::FORBIDDEN.into_response();
-    }
     let target_id = match verify_token_status(&state, TokenKind::HlsAsset, &token) {
         Ok(id) => id,
         Err(code) => return code.into_response(),
@@ -206,7 +203,7 @@ pub async fn hls_proxy(
             Err(_) => StatusCode::BAD_GATEWAY.into_response(),
         }
     } else {
-        let Ok(_permit) = Arc::clone(&state.proxy.hls_sem).acquire_owned().await else {
+        let Ok(_permit) = state.proxy.active_hls_semaphore().acquire_owned().await else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
         let req_headers = build_reqwest_headers(&target.headers);

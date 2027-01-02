@@ -7,12 +7,14 @@ use crate::model::{HttpHeaders, RegisteredTarget};
 use crate::net::host_pool::build_stream_client;
 use crate::net::security::{format_reqwest_err, now_unix_secs, validate_outbound_url, TokenSigner};
 use crate::providers::upstream_addon::read_body_capped;
-use crate::proxy::range_ring::{GlobalBufferBudget, StreamSession};
+use crate::proxy::range_ring::{
+    GlobalBufferBudget, ProxyMetrics, ProxyMetricsSnapshot, StreamSession,
+};
 use anyhow::{anyhow, Result};
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, COOKIE, ORIGIN, REFERER, USER_AGENT};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tokio::sync::Semaphore;
 
 pub const MAX_SUBTITLE_BYTES: usize = 2 * 1024 * 1024;
@@ -26,9 +28,11 @@ pub struct ProxyManager {
     pub stream_client: reqwest::Client,
     pub api_client: reqwest::Client,
     pub budget: Arc<GlobalBufferBudget>,
+    pub metrics: Arc<ProxyMetrics>,
     pub sessions: Arc<DashMap<String, Arc<StreamSession>>>,
+    peer_sessions: Arc<DashMap<String, Weak<StreamSession>>>,
     pub host_max_range: Arc<DashMap<String, usize>>,
-    pub hls_sem: Arc<Semaphore>,
+    hls_sem: Arc<ArcSwap<Semaphore>>,
 }
 
 impl ProxyManager {
@@ -43,7 +47,9 @@ impl ProxyManager {
             || initial.file.providers.allow_local_upstreams;
         let stream_client = build_stream_client(allow_local);
         let budget = Arc::new(GlobalBufferBudget::new(initial.ring_buffer_bytes()));
-        let hls_sem = Arc::new(Semaphore::new(initial.file.proxy.hls_max_concurrent_segs.max(2)));
+        let hls_sem = Arc::new(ArcSwap::from_pointee(Semaphore::new(
+            initial.file.proxy.hls_max_concurrent_segs.max(2),
+        )));
         Self {
             config,
             cache,
@@ -51,7 +57,9 @@ impl ProxyManager {
             stream_client,
             api_client,
             budget,
+            metrics: Arc::new(ProxyMetrics::default()),
             sessions: Arc::new(DashMap::new()),
+            peer_sessions: Arc::new(DashMap::new()),
             host_max_range: Arc::new(DashMap::new()),
             hls_sem,
         }
@@ -60,6 +68,17 @@ impl ProxyManager {
     pub fn sync_budget_from_config(&self) {
         let cfg = self.config.load();
         self.budget.set_cap(cfg.ring_buffer_bytes());
+        self.hls_sem.store(Arc::new(Semaphore::new(
+            cfg.file.proxy.hls_max_concurrent_segs.max(2),
+        )));
+    }
+
+    pub fn active_hls_semaphore(&self) -> Arc<Semaphore> {
+        self.hls_sem.load_full()
+    }
+
+    pub fn metrics_snapshot(&self) -> ProxyMetricsSnapshot {
+        self.metrics.snapshot()
     }
 
     pub fn active_sessions(&self) -> usize {
@@ -78,11 +97,12 @@ impl ProxyManager {
             let sess = kv.value();
             let readers = sess.active_readers();
             let idle = now.saturating_sub(sess.last_active_unix());
-            if (force_zero_readers && readers == 0) || (readers == 0 && idle >= idle_secs) {
+            if readers == 0 && (force_zero_readers || idle >= idle_secs) {
                 to_remove.push(kv.key().clone());
             }
         }
         for key in to_remove {
+            self.peer_sessions.remove(&key);
             if let Some((_, sess)) = self.sessions.remove(&key) {
                 sess.cancel();
             }
@@ -92,6 +112,7 @@ impl ProxyManager {
     pub fn shutdown_all(&self) {
         let keys: Vec<String> = self.sessions.iter().map(|kv| kv.key().clone()).collect();
         for k in keys {
+            self.peer_sessions.remove(&k);
             if let Some((_, sess)) = self.sessions.remove(&k) {
                 sess.cancel();
             }
@@ -99,7 +120,7 @@ impl ProxyManager {
     }
 
     pub async fn get_or_open_session(&self, target: &RegisteredTarget) -> Result<Arc<StreamSession>> {
-        self.sync_budget_from_config();
+        self.budget.set_cap(self.config.load().ring_buffer_bytes());
         let cfg = self.config.load_full();
         let allow_local =
             cfg.allow_insecure_test_upstream || cfg.file.providers.allow_local_upstreams;
@@ -112,6 +133,7 @@ impl ProxyManager {
                 return Ok(Arc::clone(existing.value()));
             }
             drop(existing);
+            self.peer_sessions.remove(&target.id);
             if let Some((_, old)) = self.sessions.remove(&target.id) {
                 old.cancel();
             }
@@ -124,12 +146,16 @@ impl ProxyManager {
             target.clone(),
             self.stream_client.clone(),
             Arc::clone(&self.budget),
+            Arc::clone(&self.metrics),
             Arc::clone(&self.host_max_range),
+            Arc::clone(&self.peer_sessions),
             Arc::clone(&self.cache),
             &cfg,
         )
         .await?;
 
+        self.peer_sessions
+            .insert(target.id.clone(), Arc::downgrade(&sess));
         self.sessions.insert(target.id.clone(), Arc::clone(&sess));
         // If multiple sessions are active concurrently, shrink each session's cap fairly.
         let active_k = self.sessions.len().max(1);

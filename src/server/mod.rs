@@ -88,6 +88,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/c/{cfg}/subtitles/{media_type}/{id}",
             get(stremio::get_subtitles_cfg),
         )
+        .route(
+            "/c/{cfg}/subtitles/{media_type}/{id}/{extra}",
+            get(stremio::get_subtitles_cfg_extra),
+        )
         .route("/prewarm/{media_type}/{id}", post(stremio::post_prewarm))
         .route("/c/{cfg}/prewarm/{media_type}/{id}", post(stremio::post_prewarm_cfg))
         .route("/health", get(media::get_health))
